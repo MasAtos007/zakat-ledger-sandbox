@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cek Zakat: buku besar publik</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2ee;--card:#fff;--ink:#17261f;--dim:#5b6b63;--line:#c5d3ca;--green:#0f5c43;--on:#fff;--ok:#157347;--bad:#b02a37}
+@media(prefers-color-scheme:dark){:root{--bg:#101a16;--card:#172420;--ink:#e3eee8;--dim:#9db1a7;--line:#2f473d;--green:#63c4a0;--on:#0c1c15;--ok:#63c98f;--bad:#ff8790}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:16px}
+h1,h2{font-family:Georgia,serif;color:var(--green);margin:0 0 8px}
+section,details{background:var(--card);border:1px solid var(--line);border-top:3px double var(--green);padding:14px;margin:14px 0}
+summary{cursor:pointer;font-weight:600}
+label{display:block;color:var(--dim);margin-top:8px}
+input{width:100%;padding:9px;border:1px solid var(--line);background:transparent;color:inherit;font:inherit}
+button{margin-top:10px;padding:9px 16px;border:0;background:var(--green);color:var(--on);font:600 14px system-ui;cursor:pointer}
+dl{margin:8px 0}
+dl div{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;border-bottom:1px solid var(--line);padding:6px 0}
+dt{color:var(--dim)}
+dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+progress{width:100%;accent-color:var(--green)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+a{color:var(--green)}
+.ok,.bad{font-weight:700;border:1px solid currentColor;padding:0 6px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+#status{font-weight:600;overflow-wrap:anywhere}
+.kpi,.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:14px 0}
+.kpi div{background:var(--card);border:1px solid var(--line);border-top:3px double var(--green);padding:12px}
+.kpi small{display:block;color:var(--dim)}
+.kpi b{font-size:1.35rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.cards button{margin:0;text-align:left;padding:14px;background:var(--card);color:var(--ink);border:1px solid var(--green);font-weight:400}
+.cards b{display:block;font-size:1.05rem;color:var(--green)}
+.back{margin:0 0 12px;background:transparent;color:var(--green);border:1px solid var(--green)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Buku besar zakat</h1>
+<p>Dasbor publik dan auditor, hanya membaca. Tidak memerlukan dompet. Angka adalah <em>catatan</em> di blockchain; uangnya berada di rekening bank lembaga.</p>
+<p id="status" role="status">Memuat…</p>
+<button id="alt" hidden>Coba lewat node.sidrachain.com</button>
+<div id="home">
+<div class="kpi">
+<div><small>Total saldo tercatat</small><b id="kTotal">…</b></div>
+<div><small id="kProgL">Saldo program aktif</small><b id="kProg">…</b></div>
+<div><small>Status audit bank terakhir</small><b id="kAudit">…</b><small id="kAuditN"></small></div>
+</div>
+<h2>Apa yang ingin Anda cek?</h2>
+<nav class="cards">
+<button data-go="setor"><b>Lacak bukti setor saya</b>Untuk muzakki: cari nomor struk.</button>
+<button data-go="salur"><b>Lihat penyaluran dana</b>Untuk publik: saldo program dan 8 asnaf.</button>
+<button data-go="terima"><b>Cek status penerima</b>Verifikasi kode atau hash mustahik.</button>
+<button data-go="audit"><b>Laporan &amp; rekonsiliasi auditor</b>Untuk pengawas: riwayat transaksi.</button>
+</nav>
+</div>
+
+<details>
+<summary>Pengaturan jaringan dan kontrak</summary>
+<label>RPC <input id="rpc" value="https://sidrachain.com"></label>
+<label>MustahiqRegistry <input id="reg" value="0xf55Af5a4BF03c96b9a1Eb69e63F0f99cc3614acc"></label>
+<label>ZakatLedgerVault <input id="vau" value="0xf93A89e8f03c24cc5aaF07E0B965EF274E719aFF"></label>
+<label>ZakatDisbursementLog <input id="dis" value="0x31AC51494E83b05F0D5Ba76cAfbdc2f78cF56B27"></label>
+<label>Blok awal (DEPLOY_BLOCK) <input id="from" type="number" value="39152107"></label>
+<label>Cakupan log: jumlah blok terakhir (0 = sejak blok awal) <input id="range" type="number" value="50000"></label>
+<button id="reload">Muat ulang</button>
+</details>
+
+<section data-view="salur" hidden>
+<button class="back">← Kembali ke pilihan menu</button>
+<h2>Saldo dan batas</h2>
+<label>Program <input id="prog" value="program-uji-1"></label>
+<button id="progBtn">Lihat program</button>
+<dl id="sum"></dl>
+<dl id="pout"></dl>
+<progress id="bar" max="100" value="0" aria-label="Pemakaian batas harian"></progress>
+<small>Batas harian gabungan semua program. Hari dihitung UTC, reset pukul 07.00 WIB.</small>
+</section>
+
+<section data-view="setor" hidden>
+<button class="back">← Kembali ke pilihan menu</button>
+<h2>Lacak struk setoran</h2>
+<label>Nomor struk atau hash <input id="rec" value="qris-uji-0001"></label>
+<button id="recBtn">Lacak setoran</button>
+<div id="rout"></div>
+</section>
+
+<section data-view="salur" hidden>
+<h2>Penyaluran per asnaf</h2>
+<dl id="asnaf"></dl>
+</section>
+
+<section data-view="terima" hidden>
+<button class="back">← Kembali ke pilihan menu</button>
+<h2>Cek status penerima</h2>
+<label>Cek kelayakan mustahik (label uji atau hash) <input id="mus" value="mustahik-uji-1"></label>
+<button id="musBtn">Cek mustahik</button>
+<dl id="mout"></dl>
+</section>
+
+<section data-view="audit" hidden>
+<button class="back">← Kembali ke pilihan menu</button>
+<h2>Riwayat dan rekonsiliasi</h2>
+<button id="logBtn">Ambil riwayat</button>
+<p id="logInfo">Log diambil per 5.000 blok.</p>
+<div id="logs"></div>
+</section>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const ASNAF=["Fakir","Miskin","Amil","Mualaf","Riqab","Gharimin","Fisabilillah","Ibnu Sabil"];
+const EXPLORER="https://ledger.sidrachain.com";
+const T="tuple(bool active,uint8 category,bytes32 beneficiaryIdHash,bytes32 verificationHash,uint64 validUntil,bool surveyVerified)";
+const EV=["MustahiqRegistered","MustahiqUpdated","MustahiqReinstated"].map(n=>`event ${n}(bytes32 indexed beneficiaryIdHash,uint8 category,bytes32 verificationHash,uint64 validUntil)`);
+const ABI={
+reg:["function isEligible(bytes32) view returns (bool,uint8)",`function getMustahiq(bytes32) view returns (${T})`,...EV,"event MustahiqRevoked(bytes32 indexed beneficiaryIdHash,address indexed verifier)"],
+vau:["function totalBalanceIDR() view returns (uint256)","function programExists(bytes32) view returns (bool)","function programBalanceIDR(bytes32) view returns (uint256)","function amilAllocatedIDR(bytes32) view returns (uint256)","function maxAmilBps() view returns (uint16)","function processedReceipts(bytes32) view returns (bool)","function disbursementLog() view returns (address)",
+"event ZakatRecorded(bytes32 indexed programId,bytes32 indexed receiptId,uint256 grossIDR,uint256 netIDR)","event AmilShareAllocated(bytes32 indexed programId,bytes32 indexed receiptId,uint256 amilIDR)"],
+dis:["function maxDisbursementIDR() view returns (uint256)","function dailyLimitIDR() view returns (uint256)","function dailyDisbursedIDR(uint64) view returns (uint256)","function disbursedByAsnaf(uint8) view returns (uint256)","function disbursedByProgram(bytes32) view returns (uint256)","function usedBankRefHash(bytes32) view returns (bool)",
+"event ZakatDisbursed(bytes32 indexed programId,bytes32 indexed recipientIdHash,bytes32 indexed bankRefHash,uint256 amountIDR,uint8 category,bool isVendor)","event AuditFlagged(bytes32 indexed refId,bytes32 noteHash,address indexed auditor)","event BankReconciled(bytes32 indexed statementHash,uint256 bankBalanceIDR,uint256 ledgerBalanceIDR,bool matched,address indexed auditor)"]};
+let P,C,gen=0;
+
+const rp=v=>"Rp "+BigInt(v).toLocaleString("id-ID");
+const hash=s=>{s=s.trim();if(!s)throw Error("Isi kolom pencarian dulu.");return /^0x[0-9a-fA-F]{64}$/.test(s)?s:ethers.id(s)};
+const short=h=>h.slice(0,8)+"…"+h.slice(-6);
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function link(type,v){const a=el("a",short(v));a.href=`${EXPLORER}/${type}/${v}`;a.title=v;a.target="_blank";a.rel="noopener";return a}
+function rows(id,list){$(id).replaceChildren(...list.map(([k,v])=>{const d=el("div"),dd=el("dd");dd.append(v);d.append(el("dt",k),dd);return d}))}
+function table(title,head,body){
+  const box=el("div",null,"scroll"),t=el("table"),h=el("tr");
+  head.forEach(x=>h.append(el("th",x)));t.append(h);
+  body.forEach(r=>{const tr=el("tr");r.forEach(c=>{const td=el("td");td.append(c);tr.append(td)});t.append(tr)});
+  box.append(el("h3",`${title} (${body.length})`),body.length?t:el("p","Belum ada catatan pada rentang ini."));
+  return box;
+}
+function fail(e){$("alt").hidden=$("rpc").value.includes("node.");["kTotal","kProg","kAudit"].forEach(i=>{if($(i).textContent==="…")$(i).textContent="Tidak terbaca"});$("status").textContent="Gagal: "+(e.shortMessage||e.message)+". Cek RPC (termasuk izin CORS) dan alamat kontrak di Pengaturan."}
+const run=f=>()=>Promise.resolve().then(f).catch(fail);
+
+async function connect(){
+  const g=++gen;C=null;
+  ["sum","pout","asnaf","mout","rout","logs"].forEach(i=>$(i).replaceChildren());
+  $("bar").value=0;$("status").textContent="Menghubungkan…";$("alt").hidden=true;
+  ["kTotal","kProg","kAudit"].forEach(i=>{$(i).textContent="…";$(i).className=""});$("kAuditN").textContent="";$("logInfo").textContent="Log diambil per 5.000 blok.";
+  if(!window.ethers)throw Error("pustaka ethers gagal dimuat dari CDN");
+  const p=new ethers.JsonRpcProvider($("rpc").value.trim(),97453,{staticNetwork:true,batchMaxCount:1});
+  const id=Number(await p.send("eth_chainId",[]));
+  if(id!==97453)throw Error(`chain ID ${id}, seharusnya 97453`);
+  const c={};
+  for(const k of ["reg","vau","dis"]){
+    const a=ethers.getAddress($(k).value.trim());
+    if(await p.getCode(a)==="0x")throw Error("tidak ada kontrak di "+a);
+    c[k]=new ethers.Contract(a,ABI[k],p);
+  }
+  const linked=await c.vau.disbursementLog();
+  if(g!==gen)return;
+  P=p;C=c;
+  $("status").textContent=linked===c.dis.target?"Terhubung ke chain 97453. Vault tertaut ke DisbursementLog yang benar.":"Peringatan: Vault tertaut ke "+linked+", bukan DisbursementLog di Pengaturan.";
+  await summary();await asnaf();await program();await lastAudit();
+}
+async function lastAudit(){
+  const g=gen,c=C,latest=await P.getBlockNumber(),base=Number($("from").value),n=Number($("range").value);
+  const start=n>0?Math.max(base,latest-n+1):base,topic=c.dis.interface.getEvent("BankReconciled").topicHash;
+  let found=null;
+  try{
+    for(let b=latest;b>=start&&!found;b-=5000){
+      const l=await P.getLogs({address:c.dis.target,topics:[topic],fromBlock:Math.max(start,b-4999),toBlock:b});
+      if(g!==gen)return;
+      found=l.at(-1);
+    }
+  }catch(e){if(g===gen){$("kAudit").textContent="Tidak terbaca";$("kAuditN").textContent="Gagal membaca log; coba muat ulang."}return}
+  if(!found){$("kAudit").textContent="Belum dicek";$("kAuditN").textContent=start>base?`Tidak ada audit dalam ${n.toLocaleString("id-ID")} blok terakhir.`:"Belum ada catatan audit.";return}
+  const ok=c.dis.interface.parseLog(found).args.matched;
+  $("kAudit").textContent=ok?"Cocok":"Selisih";$("kAudit").className=ok?"ok":"bad";
+  $("kAuditN").textContent="Saat audit di blok "+found.blockNumber+".";
+}
+function need(){if(!C)throw Error("belum terhubung, tekan Muat ulang")}
+async function summary(){
+  need();const day=Math.floor(Date.now()/1000/86400);
+  const [total,bps,used,lim,max]=[await C.vau.totalBalanceIDR(),await C.vau.maxAmilBps(),await C.dis.dailyDisbursedIDR(day),await C.dis.dailyLimitIDR(),await C.dis.maxDisbursementIDR()];
+  $("kTotal").textContent=rp(total);
+  rows("sum",[["Total saldo tercatat",rp(total)],["Porsi amil untuk setoran baru",(Number(bps)/100).toLocaleString("id-ID")+"%"],["Terpakai hari ini",rp(used)+" dari "+rp(lim)],["Batas per transaksi",rp(max)]]);
+  $("bar").value=lim?Number(used*100n/lim):0;
+}
+async function program(){
+  need();const h=hash($("prog").value);$("pout").replaceChildren();
+  const name=$("prog").value.trim();$("kProgL").textContent="Saldo program aktif ("+(name.startsWith("0x")?short(name):name)+")";
+  if(!await C.vau.programExists(h)){$("kProg").textContent="Tidak ditemukan";return rows("pout",[["Program","Tidak ditemukan"]])}
+  $("kProg").textContent=rp(await C.vau.programBalanceIDR(h));
+  rows("pout",[["Saldo program (neto)",rp(await C.vau.programBalanceIDR(h))],["Sisa hak amil",rp(await C.vau.amilAllocatedIDR(h))],["Sudah disalurkan, termasuk amil",rp(await C.dis.disbursedByProgram(h))]]);
+}
+async function asnaf(){
+  const list=[];
+  for(let i=0;i<8;i++)list.push([ASNAF[i],rp(await C.dis.disbursedByAsnaf(i))]);
+  rows("asnaf",list);
+}
+async function mustahik(){
+  need();const h=hash($("mus").value);$("mout").replaceChildren();
+  const m=await C.reg.getMustahiq(h),[ok]=await C.reg.isEligible(h);
+  if(m.beneficiaryIdHash===ethers.ZeroHash)return rows("mout",[["Layak menerima",el("span","Tidak","bad")],["Alasan","Kode atau hash ini tidak terdaftar"]]);
+  const until=new Date(Number(m.validUntil)*1000).toLocaleString("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"long",timeStyle:"short"});
+  const why=ok?"Terdaftar aktif dan memenuhi syarat":!m.active?"Status penerima sudah dicabut":!m.surveyVerified?"Menunggu survei lapangan lolos":Number(m.validUntil)*1000<Date.now()?"Masa berlaku verifikasi sudah habis":"Tidak memenuhi syarat menurut kontrak";
+  rows("mout",[["Layak menerima",el("span",ok?"Ya":"Tidak",ok?"ok":"bad")],["Alasan",why],["Aktif",m.active?"Ya":"Tidak (dicabut)"],["Survei lapangan lolos",m.surveyVerified?"Ya":"Belum"],["Golongan",ASNAF[Number(m.category)]],["Berlaku sampai",until+" WIB"]]);
+}
+async function getLogs(filter,note){
+  const g=gen,latest=await P.getBlockNumber();
+  const base=Number($("from").value),n=Number($("range").value);
+  const start=n>0?Math.max(base,latest-n+1):base,out=[];
+  for(let a=start;a<=latest;a+=5000){
+    const b=Math.min(a+4999,latest);
+    for(let t=0;;t++){
+      try{out.push(...await P.getLogs({...filter,fromBlock:a,toBlock:b}));break}
+      catch(e){if(t>=4)throw e;await wait(1000*2**t)}
+    }
+    if(g!==gen)throw Error("pengambilan dibatalkan karena muat ulang");
+    note.textContent=`Membaca blok ${start} sampai ${latest}: ${Math.round((b-start+1)/(latest-start+1)*100)}%`;
+    await wait(250);
+  }
+  note.textContent=`Mencakup blok ${start} sampai ${latest}`+(start>base?" (sebagian; isi cakupan 0 untuk semua).":" (sejak blok awal).");
+  return out;
+}
+const parse=(c,logs)=>logs.map(l=>{const x=c.interface.parseLog(l);return x&&{n:x.name,a:x.args,l}}).filter(Boolean).reverse();
+const where=e=>[String(e.l.blockNumber),link("tx",e.l.transactionHash)];
+async function receipt(){
+  need();const h=hash($("rec").value),note=el("p","Memeriksa…");$("rout").replaceChildren(note);
+  if(!await C.vau.processedReceipts(h)){note.textContent="Struk ini belum tercatat.";return}
+  const i=C.vau.interface;
+  const ev=parse(C.vau,await getLogs({address:C.vau.target,topics:[[i.getEvent("ZakatRecorded").topicHash,i.getEvent("AmilShareAllocated").topicHash],null,h]},note));
+  const z=ev.find(e=>e.n==="ZakatRecorded"),m=ev.find(e=>e.n==="AmilShareAllocated");
+  if(!z){note.textContent="Struk tercatat, tetapi di luar cakupan log. Isi cakupan 0 lalu lacak lagi.";return}
+  const d=el("dl");d.id="rdl";$("rout").append(d);
+  rows("rdl",[["Bruto",rp(z.a.grossIDR)],["Neto untuk program",rp(z.a.netIDR)],["Hak amil",m?rp(m.a.amilIDR):"-"],["Blok",String(z.l.blockNumber)],["Transaksi",link("tx",z.l.transactionHash)]]);
+}
+let busy=false;
+async function history(){
+  need();if(busy)return;busy=true;
+  try{
+    $("logs").replaceChildren();
+    const all=await getLogs({address:[C.vau.target,C.dis.target]},$("logInfo"));
+    const of=c=>parse(c,all.filter(l=>l.address.toLowerCase()===c.target.toLowerCase()));
+    const v=of(C.vau),d=of(C.dis),pick=(l,n)=>l.filter(e=>e.n===n);
+    $("logs").append(
+      table("Setoran",["Blok","Tx","Program","Struk","Bruto","Neto"],pick(v,"ZakatRecorded").map(e=>[...where(e),short(e.a.programId),short(e.a.receiptId),rp(e.a.grossIDR),rp(e.a.netIDR)])),
+      table("Penyaluran",["Blok","Tx","Program","Penerima","Bukti bank","Asnaf","Jenis","Nominal"],pick(d,"ZakatDisbursed").map(e=>[...where(e),short(e.a.programId),short(e.a.recipientIdHash),short(e.a.bankRefHash),ASNAF[Number(e.a.category)],e.a.isVendor?"Vendor":"Mustahik",rp(e.a.amountIDR)])),
+      table("Rekonsiliasi bank",["Blok","Tx","Saldo bank","Buku besar","Hasil","Auditor"],pick(d,"BankReconciled").map(e=>[...where(e),rp(e.a.bankBalanceIDR),rp(e.a.ledgerBalanceIDR),el("span",e.a.matched?"Cocok":"Selisih",e.a.matched?"ok":"bad"),link("address",e.a.auditor)])),
+      table("Catatan audit",["Blok","Tx","Rujukan","Hash catatan","Auditor"],pick(d,"AuditFlagged").map(e=>[...where(e),short(e.a.refId),short(e.a.noteHash),link("address",e.a.auditor)]))
+    );
+  }finally{busy=false}
+}
+function show(v){$("home").hidden=!!v;document.querySelectorAll("[data-view]").forEach(s=>s.hidden=s.dataset.view!==v);scrollTo(0,0)}
+document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>show(b.dataset.go));
+document.querySelectorAll(".back").forEach(b=>b.onclick=()=>show(""));
+$("reload").onclick=run(connect);
+$("alt").onclick=()=>{$("rpc").value="https://node.sidrachain.com";run(connect)()};
+$("progBtn").onclick=run(program);
+$("recBtn").onclick=run(receipt);
+$("musBtn").onclick=run(mustahik);
+$("logBtn").onclick=run(history);
+
+// Muat ethers v6: cdnjs dulu, jsDelivr sebagai cadangan.
+(function load(urls){
+  const s=document.createElement("script");s.src=urls[0];
+  s.onload=run(connect);
+  s.onerror=()=>urls.length>1?load(urls.slice(1)):fail(Error("pustaka ethers tidak bisa diunduh"));
+  document.head.append(s);
+})(["https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js","https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"]);
+</script>
+</body>
+</html>
