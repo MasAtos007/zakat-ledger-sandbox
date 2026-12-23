@@ -1,0 +1,14 @@
+# Rahasia
+.env
+pk*.txt
+*.key
+*.pem
+keystore/
+KONTEKS-PROYEK.md
+
+# Dependensi dan hasil build
+lib/
+out/
+cache/
+broadcast/
+deployments/*.tmp
