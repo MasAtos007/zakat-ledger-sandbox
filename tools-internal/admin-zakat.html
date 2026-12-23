@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Panel Operasional Buku Besar Zakat</title>
+<style>
+:root{color-scheme:light;--bg:#eef2ec;--card:#fff;--ink:#14231c;--line:#b9c8bd;--green:#0d5c43;--gold:#8a6400;--red:#a61b1b}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1b16;--card:#172720;--ink:#e6eee8;--line:#365044;--green:#2f8a69;--gold:#e0b64a;--red:#c93b3b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;overflow-wrap:anywhere;background:var(--green);color:#fff;padding:14px 16px;border-bottom:4px double #e0b64a}
+h1{margin:0;font:700 1.35rem Georgia,serif}
+main{max-width:960px;margin:auto;padding:12px}
+section,details,fieldset{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px;margin:0 0 12px;min-width:0}
+label{display:block;margin:8px 0 2px;font-weight:600}
+input,select{width:100%;padding:9px;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px}
+input[type=checkbox]{width:auto;margin-right:6px}
+button{padding:9px 14px;margin:8px 6px 0 0;font:inherit;border:1px solid var(--green);border-radius:4px;background:var(--green);color:#fff;cursor:pointer}
+button.alt{background:transparent;color:var(--ink)}
+button:disabled{opacity:.5}
+nav{display:flex;gap:4px;overflow-x:auto;margin-bottom:12px}
+nav button{white-space:nowrap;margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;align-items:start}
+.grid fieldset{margin:0}
+legend{font-weight:700;font-family:Georgia,serif}
+.warn{border-left:4px solid var(--gold);padding-left:10px}
+.danger{background:var(--red);color:#fff;padding:10px;border-radius:4px}
+.badge{display:inline-block;border:1px solid var(--gold);color:var(--gold);border-radius:99px;padding:1px 10px;margin:4px 4px 0 0}
+#log{overflow-wrap:anywhere}
+#log div{border-top:1px solid var(--line);padding:6px 0;white-space:pre-wrap}
+a{color:inherit}
+[hidden]{display:none!important}
+header button{float:right;color:#fff;border-color:#fff;margin:0 0 6px 8px}
+header .badge{color:#fff}
+h2{margin:0;font:700 1.15rem Georgia,serif}
+</style>
+</head>
+<body>
+<header><button id="lock" class="alt">Kunci &amp; Hapus Sesi</button><h1>Buku Besar Zakat: Panel Operasional</h1><div>zakat-ledger, rupiah, Sidra Chain (97453). Khusus internal.</div><div id="who">Belum ada signer aktif.</div><div id="badges"></div></header>
+<main>
+<section id="start">
+  <h2>Mulai sesi</h2>
+  <p>Hubungkan signer. Hanya tab yang sesuai peran alamat Anda yang akan terbuka otomatis.</p>
+  <label for="mode">Mode penandatanganan</label>
+  <select id="mode"><option value="browser">Dompet Browser (produksi)</option><option value="sandbox">Uji Sandbox (kunci di memori RAM)</option></select>
+  <div id="sandbox" hidden>
+    <p class="danger"><b>PERINGATAN:</b> Mode ini HANYA untuk pengujian sandbox, bukan dana zakat nyata.</p>
+    <label for="pk">Private key uji</label>
+    <input id="pk" type="password" autocomplete="new-password" spellcheck="false">
+  </div>
+  <button id="connect">Hubungkan</button>
+</section>
+<section id="norole" hidden><h2 id="noTitle"></h2><p id="noText"></p><button id="lock2">Kunci &amp; Hapus Sesi</button></section>
+<details>
+  <summary>Pengaturan jaringan dan kontrak</summary>
+  <label for="rpc">RPC</label><input id="rpc" value="https://sidrachain.com"><button type="button" class="alt" id="altRpc">Pakai node.sidrachain.com</button>
+  <label for="exp">Awalan URL transaksi di explorer</label><input id="exp" value="https://ledger.sidrachain.com/tx/">
+  <label for="R">MustahiqRegistry</label><input id="R" value="0xf55Af5a4BF03c96b9a1Eb69e63F0f99cc3614acc">
+  <label for="V">ZakatLedgerVault</label><input id="V" value="0xf93A89e8f03c24cc5aaF07E0B965EF274E719aFF">
+  <label for="L">ZakatDisbursementLog</label><input id="L" value="0x31AC51494E83b05F0D5Ba76cAfbdc2f78cF56B27">
+</details>
+<div id="app" hidden><nav id="tabs"></nav>
+<div id="panels"></div></div>
+<section><b>Riwayat sesi ini</b><div id="log" aria-live="polite"></div></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script>
+"use strict";
+if(!window.ethers){document.getElementById("who").textContent="Pustaka ethers gagal dimuat. Periksa koneksi internet lalu muat ulang.";throw new Error("ethers");}
+const $=id=>document.getElementById(id);
+const CHAIN=97453n;
+const NAMES={R:"MustahiqRegistry",V:"ZakatLedgerVault",L:"ZakatDisbursementLog"};
+const ASNAF=["Fakir","Miskin","Amil","Mualaf","Riqab","Gharimin","Fisabilillah","Ibnu Sabil"];
+const ROLES={};
+["DEFAULT_ADMIN_ROLE","VERIFIER_ROLE","BRIDGE_RECORDER_ROLE","DISTRIBUTOR_ROLE","AUDITOR_ROLE"].forEach((n,i)=>ROLES[n]=i?ethers.id(n):ethers.ZeroHash);
+let signer=null,account="",roles=[],session=0;
+
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e;};
+function log(msg,hash){
+  const d=el("div",{},new Date().toLocaleTimeString("id-ID")+"  "+msg);
+  const base=$("exp").value.trim();
+  if(hash&&base.startsWith("https://"))d.append(" ",el("a",{href:base+hash,target:"_blank",rel:"noopener noreferrer",textContent:"Lihat transaksi"}));
+  $("log").prepend(d);
+}
+const rupiah=n=>"Rp"+n.toLocaleString("id-ID");
+function parseRp(s,zero){
+  s=s.trim();
+  if(!/^(\d+|\d{1,3}(\.\d{3})+)$/.test(s))throw new Error("Nominal harus bilangan bulat rupiah, contoh 1500000 atau 1.500.000.");
+  const n=BigInt(s.replace(/\./g,""));
+  if(!zero&&n===0n)throw new Error("Nominal harus lebih dari nol.");
+  return n;
+}
+function b32(s){
+  s=s.trim();
+  if(!s)throw new Error("Ada kolom ID atau hash yang masih kosong.");
+  return /^0x[0-9a-fA-F]{64}$/.test(s)?s:ethers.id(s);
+}
+
+/* ---------- Definisi formulir: [tab, kontrak, peran, signature, label kolom] ---------- */
+const MUST="bytes32 beneficiaryIdHash, uint8 category, bytes32 verificationHash, uint64 validUntil, bool surveyVerified";
+const F=[];
+const add=(tab,c,role,list)=>list.forEach(([sig,title])=>F.push({tab,c,role,sig,title,name:sig.split("(")[0]}));
+add("Verifikator","R","VERIFIER_ROLE",[["registerMustahiq("+MUST+")","Daftarkan mustahiq"],["updateMustahiq("+MUST+")","Perbarui mustahiq"],["reinstateMustahiq("+MUST+")","Aktifkan kembali"],["revokeMustahiq(bytes32 beneficiaryIdHash)","Cabut mustahiq"]]);
+add("Setoran","V","BRIDGE_RECORDER_ROLE",[["recordZakat(bytes32 programId, uint256 amountIDR, bytes32 receiptId)","Catat setoran zakat"]]);
+add("Pencairan","L","DISTRIBUTOR_ROLE",[["disburseToMustahiq(bytes32 programId, bytes32 beneficiaryIdHash, uint256 amountIDR, bytes32 bankRefHash)","Cairkan ke mustahiq"],["disburseToVendor(bytes32 programId, bytes32 vendorIdHash, uint256 amountIDR, bytes32 bankRefHash)","Cairkan ke vendor"]]);
+add("Auditor","L","AUDITOR_ROLE",[["logAuditNote(bytes32 refId, bytes32 noteHash)","Catat temuan audit"],["logBankReconciliation(uint256 bankBalanceIDR, bytes32 statementHash)","Rekonsiliasi bank"]]);
+const A=(c,list)=>add("Admin & Darurat",c,"DEFAULT_ADMIN_ROLE",list);
+const P=[["pause()","Jeda (pause)"],["unpause()","Lanjutkan (unpause)"]];
+A("R",[["grantRole(bytes32 role, address account)","Beri peran"],["revokeRole(bytes32 role, address account)","Cabut peran"],...P]);
+A("V",[["createProgram(bytes32 programId)","Buat program"],["setDisbursementLog(address disbursementLog_)","Atur DisbursementLog"],["proposeMaxAmilBps(uint16 newBps)","Usulkan batas amil"],["cancelMaxAmilBps()","Batalkan usulan batas amil"],["executeMaxAmilBps()","Eksekusi batas amil"],...P]);
+const VK="bytes32 programId, bytes32 vendorIdHash";
+A("L",[["proposeVendor("+VK+", uint8 category)","Usulkan vendor"],["cancelVendor("+VK+")","Batalkan usulan vendor"],["executeVendor("+VK+")","Eksekusi vendor"],["revokeVendor("+VK+")","Cabut vendor"],["proposeMaxDisbursement(uint256 newLimitIDR)","Usulkan batas per pencairan"],["cancelMaxDisbursement()","Batalkan batas per pencairan"],["executeMaxDisbursement()","Eksekusi batas per pencairan"],["proposeDailyLimit(uint256 newLimitIDR)","Usulkan batas harian"],["cancelDailyLimit()","Batalkan batas harian"],["executeDailyLimit()","Eksekusi batas harian"],...P]);
+
+const LABEL={beneficiaryIdHash:"ID mustahiq (label internal atau HMAC)",category:"Golongan asnaf",verificationHash:"Hash/referensi verifikasi",validUntil:"Berlaku sampai",surveyVerified:"Survei sudah diverifikasi",programId:"ID program",amountIDR:"Nominal (Rp)",receiptId:"ID bukti setor",vendorIdHash:"ID vendor",bankRefHash:"Referensi bank",refId:"ID yang diaudit",noteHash:"Hash/referensi catatan",bankBalanceIDR:"Saldo rekening bank (Rp)",statementHash:"Hash/referensi rekening koran",role:"Peran",account:"Alamat akun",disbursementLog_:"Alamat DisbursementLog",newBps:"Batas baru (bps, 100 = 1%)",newLimitIDR:"Batas baru (Rp)"};
+const params=f=>f.sig.slice(f.name.length+1,-1).split(",").filter(Boolean).map(p=>p.trim().split(" "));
+const iface=c=>new ethers.Interface(F.filter(f=>f.c===c).map(f=>"function "+f.sig));
+
+function control(f,type,name){
+  if(type==="bool")return el("input",{type:"checkbox"});
+  if(name==="role")return el("select",{},...Object.entries(ROLES).map(([n,h])=>el("option",{value:h,textContent:n})));
+  if(name==="category")return el("select",{},...ASNAF.map((n,i)=>el("option",{value:i,textContent:i+": "+n})).filter((_,i)=>!(f.name==="proposeVendor"&&i===2)));
+  if(type==="uint64")return el("input",{type:"date"});
+  const i=el("input",{autocomplete:"off",spellcheck:false});
+  if(type.startsWith("uint"))i.inputMode="numeric";
+  if(name==="disbursementLog_")i.value=$("L").value;
+  return i;
+}
+function readArgs(f){
+  return params(f).map(([type,name],i)=>{
+    const c=f.inputs[i],v=c.value;
+    if(type==="bool"){
+      if(f.name==="reinstateMustahiq"&&!c.checked)throw new Error("Aktivasi kembali wajib mencentang survei terverifikasi.");
+      return c.checked;
+    }
+    if(type==="bytes32")return name==="role"?v:b32(v);
+    if(type==="address"){
+      if(!ethers.isAddress(v.trim())||v.trim()===ethers.ZeroAddress)throw new Error("Alamat tidak valid.");
+      return ethers.getAddress(v.trim());
+    }
+    if(type==="uint8"){if(f.name==="proposeVendor"&&v==="2")throw new Error("Vendor tidak boleh berkategori Amil.");return Number(v);}
+    if(type==="uint16"){if(!/^\d+$/.test(v.trim())||Number(v)>10000)throw new Error("Bps harus 0 sampai 10000.");return Number(v);}
+    if(type==="uint64"){
+      const t=Math.floor(new Date(v+"T23:59:59").getTime()/1000);
+      if(!(t>Date.now()/1000))throw new Error("Tanggal berlaku harus hari ini atau sesudahnya.");
+      return BigInt(t);
+    }
+    return parseRp(v,name==="bankBalanceIDR");
+  });
+}
+
+/* ---------- Dekode error ---------- */
+const ERR={AccessControlUnauthorizedAccount:"Akun ini tidak memiliki peran yang diperlukan.",SurveyNotVerified:"Survei mustahiq belum diverifikasi.",MustahiqInactive:"Mustahiq tidak aktif.",MustahiqStillActive:"Mustahiq masih aktif.",NotEligible:"Penerima tidak memenuhi syarat (belum terdaftar, dicabut, atau kedaluwarsa).",DuplicateReceipt:"ID bukti setor ini sudah pernah dicatat.",DuplicateBankRef:"Referensi bank ini sudah pernah dipakai.",LimitExceeded:"Nominal melebihi batas per pencairan.",DailyLimitExceeded:"Batas pencairan harian terlampaui.",TimelockNotElapsed:"Masa tunggu (timelock) belum selesai.",InvalidVendorCategory:"Kategori vendor tidak diizinkan.",RoleConflict:"Konflik peran: satu alamat hanya boleh memegang satu peran."};
+let selectors=null;
+/* Daftar parameter error kontrak tidak diketahui, jadi selector dicocokkan dengan semua kombinasi tipe umum (maks. 4). */
+function selectorMap(){
+  if(selectors)return selectors;
+  selectors={};
+  const types=["address","bytes32","uint256","uint8","uint64","uint16"];
+  let combos=[[]],last=[[]];
+  for(let n=0;n<4;n++){last=last.flatMap(c=>types.map(t=>[...c,t]));combos=combos.concat(last);}
+  for(const name in ERR)for(const c of combos)selectors[ethers.id(name+"("+c.join(",")+")").slice(0,10)]=name;
+  return selectors;
+}
+function explain(e){
+  if(e.code==="ACTION_REJECTED")return "Dibatalkan di dompet.";
+  const data=[e.data,e.info?.error?.data,e.error?.data,e.info?.error?.data?.data].find(d=>typeof d==="string"&&d.startsWith("0x")&&d.length>=10);
+  if(data){const n=selectorMap()[data.slice(0,10)];return n?ERR[n]+" ("+n+")":"Kontrak menolak dengan error tak dikenal, selector "+data.slice(0,10)+".";}
+  return e.shortMessage||e.message||"Terjadi kesalahan.";
+}
+
+/* ---------- Sesi ---------- */
+function lock(msg){
+  session++;signer=null;account="";roles=[];$("pk").value="";
+  $("who").textContent="Belum ada signer aktif.";$("badges").replaceChildren();
+  $("start").hidden=false;$("app").hidden=$("norole").hidden=true;
+  document.querySelectorAll("#panels input,#panels select").forEach(c=>{if(c.type==="checkbox")c.checked=false;else if(c.tagName==="SELECT")c.selectedIndex=0;else c.value=c.defaultValue;});
+  document.querySelectorAll("#panels fieldset p").forEach(p=>p.textContent="");
+  if(typeof msg==="string")log(msg);
+}
+async function reader(){
+  const p=new ethers.JsonRpcProvider($("rpc").value.trim());
+  const id=await fetchChain($("rpc").value.trim());
+  if(id!==CHAIN){p.destroy();throw new Error("RPC berada di chain "+id+", bukan 97453.");}
+  return p;
+}
+async function fetchChain(url){
+  const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:'{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'});
+  return BigInt((await r.json()).result);
+}
+const walletChain=async()=>BigInt(await window.ethereum.request({method:"eth_chainId"}));
+async function connect(){
+  const mode=$("mode").value,key=$("pk").value.trim();
+  lock();
+  const mine=session;
+  try{
+    let s;
+    if(mode==="browser"){
+      if(!window.ethereum)throw new Error("Dompet browser tidak ditemukan. Buka lewat browser berdompet; beberapa dompet tidak aktif pada file lokal.");
+      await window.ethereum.request({method:"eth_requestAccounts"});
+      if(await walletChain()!==CHAIN)await window.ethereum.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x17cad"}]});
+      if(await walletChain()!==CHAIN)throw new Error("Pindahkan dompet ke Sidra Chain (97453).");
+      s=await new ethers.BrowserProvider(window.ethereum).getSigner();
+    }else{
+      let w;
+      try{w=new ethers.Wallet(key);}catch{throw new Error("Format private key tidak valid.");}
+      s=w.connect(await reader());
+    }
+    const addr=await s.getAddress();
+    if(mine!==session)return;
+    signer=s;account=addr;
+    $("who").textContent="Signer: "+account;
+    await loadRoles();
+  }catch(e){if(mine===session){lock();log("Gagal terhubung: "+explain(e));alert("Gagal terhubung: "+explain(e));}}
+}
+async function loadRoles(){
+  const mine=session;
+  const reg=new ethers.Contract($("R").value.trim(),["function hasRole(bytes32,address) view returns (bool)"],signer);
+  const names=Object.keys(ROLES);
+  const has=await Promise.all(names.map(n=>reg.hasRole(ROLES[n],account)));
+  if(mine!==session)return;
+  roles=names.filter((_,i)=>has[i]);
+  $("badges").replaceChildren(...(roles.length?roles:["Tanpa peran"]).map(r=>el("span",{className:"badge",textContent:r})));
+  applyRoles();
+}
+const TAB={DEFAULT_ADMIN_ROLE:"Admin & Darurat",VERIFIER_ROLE:"Verifikator",BRIDGE_RECORDER_ROLE:"Setoran",DISTRIBUTOR_ROLE:"Pencairan",AUDITOR_ROLE:"Auditor"};
+function applyRoles(){
+  /* Admin tetap dibuka saat konflik peran agar peran berlebih bisa dicabut. */
+  const role=roles.includes("DEFAULT_ADMIN_ROLE")?"DEFAULT_ADMIN_ROLE":roles.length===1?roles[0]:null;
+  const many=roles.length>1;
+  $("start").hidden=true;$("app").hidden=!role;$("norole").hidden=!!role&&!many;
+  $("noTitle").textContent=many?"Konflik peran":"Alamat ini belum memiliki peran operasional";
+  $("noText").textContent=many?"Alamat ini memegang lebih dari satu peran: "+roles.join(", ")+"."+(role?" Cabut peran berlebih lewat tab Admin.":" Semua tab ditutup. Minta admin mencabut peran berlebih."):"Minta admin memberikan peran, atau ganti ke alamat petugas yang benar.";
+  [...$("tabs").children].forEach((b,i)=>{const on=!!role&&b.textContent===TAB[role];b.hidden=!on;b.className="";$("panels").children[i].hidden=!on;});
+}
+
+/* ---------- Kirim & salin ---------- */
+async function submit(f,btn){
+  try{
+    const args=readArgs(f),to=ethers.getAddress($(f.c).value.trim());
+    if(!signer)throw new Error("Hubungkan signer terlebih dahulu.");
+    const mine=session,s=signer;
+    btn.disabled=true;
+    if($("mode").value==="browser"){
+      if(await walletChain()!==CHAIN)throw new Error("Dompet tidak berada di chain 97453.");
+    }else if((await s.provider.getNetwork()).chainId!==CHAIN)throw new Error("RPC bukan chain 97453.");
+    await loadRoles();
+    if(!roles.includes(f.role)&&!confirm("PERINGATAN: akun ini tidak memiliki "+f.role+". Aksi hampir pasti ditolak. Tetap coba?"))return;
+    if(await s.provider.getCode(to)==="0x")throw new Error("Tidak ada kontrak di alamat "+to+".");
+    const ct=new ethers.Contract(to,iface(f.c),s);
+    await ct[f.name].staticCall(...args,{type:0});
+    const detail=params(f).map(([,n],i)=>n+": "+args[i]+(typeof args[i]==="bigint"&&n!=="validUntil"?" ("+rupiah(args[i])+")":"")).join("\n");
+    if(!confirm("Kirim "+f.name+" ke "+NAMES[f.c]+"?\n"+to+"\n\n"+detail))return;
+    if(mine!==session)throw new Error("Sesi berubah. Transaksi dibatalkan.");
+    const tx=await ct[f.name](...args,{type:0});
+    log(f.title+": terkirim, menunggu konfirmasi.",tx.hash);
+    const rc=await tx.wait();
+    log(f.title+": berhasil di blok "+rc.blockNumber+".",tx.hash);
+    if(/Role$/.test(f.name))await loadRoles();
+  }catch(e){log(f.title+" gagal: "+explain(e));alert(explain(e));}
+  finally{btn.disabled=false;}
+}
+async function copyData(f){
+  try{
+    const data=iface(f.c).encodeFunctionData(f.name,readArgs(f));
+    const to=ethers.getAddress($(f.c).value.trim());
+    try{await navigator.clipboard.writeText(data);log(f.title+": calldata disalin. Kontrak tujuan "+to+", value 0.\n"+data);}
+    catch{prompt("Salin calldata (tujuan "+to+", value 0):",data);}
+  }catch(e){alert(explain(e));}
+}
+
+/* ---------- Tampilan ---------- */
+async function view(fn,sig){
+  const p=await reader();
+  try{return await new ethers.Contract($("V").value.trim(),["function "+sig+" view returns (uint256)"],p)[fn]();}
+  finally{p.destroy();}
+}
+function extras(f,box){
+  if(f.name==="recordZakat"){
+    const out=el("p",{className:"warn",textContent:"Isi nominal untuk melihat pratinjau porsi amil."});
+    let timer,seq=0;
+    f.inputs[1].oninput=()=>{clearTimeout(timer);const n=++seq;out.textContent="Menghitung...";timer=setTimeout(async()=>{
+      let t;
+      try{
+        const amt=parseRp(f.inputs[1].value),bps=await view("maxAmilBps","maxAmilBps()"),amil=amt*bps/10000n;
+        t="Perkiraan (amil "+Number(bps)/100+"%): neto program "+rupiah(amt-amil)+", hak amil "+rupiah(amil)+". Pembulatan akhir mengikuti kontrak.";
+      }catch(e){t="Pratinjau belum tersedia: "+explain(e);}
+      if(n===seq)out.textContent=t;
+    },400);};
+    box.append(out);
+  }
+  if(f.name==="logBankReconciliation"){
+    const out=el("p",{className:"warn"});
+    const b=el("button",{type:"button",className:"alt",textContent:"Bandingkan dengan saldo vault"});
+    b.onclick=async()=>{try{
+      const bank=parseRp(f.inputs[0].value,true),v=await view("totalBalanceIDR","totalBalanceIDR()"),d=bank-v;
+      out.textContent="Saldo vault "+rupiah(v)+". "+(d===0n?"COCOK.":"SELISIH "+rupiah(d<0n?-d:d)+(d>0n?" (bank lebih besar).":" (bank lebih kecil)."));
+    }catch(e){out.textContent=explain(e);}};
+    f.inputs[0].addEventListener("input",()=>out.textContent="");
+    box.append(b,out);
+  }
+}
+const NOTE={Verifikator:"Jangan pernah mengetik nama asli atau NIK polos. Data on-chain bersifat publik dan permanen. Gunakan label internal acak atau hash HMAC dari server; hash biasa dari NIK mudah ditebak.","Admin & Darurat":"Urutan darurat pause(): 1. Vault, 2. DisbursementLog, 3. Registry. Urutan unpause(): 1. Registry, 2. DisbursementLog, 3. Vault. Untuk produksi, gunakan Salin Calldata lalu ajukan lewat multisig."};
+[...new Set(F.map(f=>f.tab))].forEach((tab,i)=>{
+  const panel=el("div",{hidden:i>0}),grid=el("div",{className:"grid"});
+  if(NOTE[tab])panel.append(el("section",{className:"warn",textContent:NOTE[tab]}));
+  panel.append(grid);
+  F.filter(f=>f.tab===tab).forEach(f=>{
+    const box=el("fieldset",{},el("legend",{textContent:f.title}),el("small",{textContent:NAMES[f.c]+"."+f.name}));
+    f.inputs=params(f).map(([type,name])=>{
+      const c=control(f,type,name);
+      box.append(type==="bool"?el("label",{},c,LABEL[name]):el("label",{},LABEL[name],c));
+      return c;
+    });
+    const send=el("button",{textContent:"Kirim transaksi"}),copy=el("button",{className:"alt",textContent:"Salin Calldata"});
+    send.onclick=()=>submit(f,send);copy.onclick=()=>copyData(f);
+    box.append(send,copy);extras(f,box);grid.append(box);
+  });
+  const t=el("button",{textContent:tab,className:i?"alt":""});
+  t.onclick=()=>{[...$("panels").children].forEach(p=>p.hidden=p!==panel);[...$("tabs").children].forEach(b=>b.className=b===t?"":"alt");};
+  $("tabs").append(t);$("panels").append(panel);
+});
+$("connect").onclick=connect;
+$("lock").onclick=$("lock2").onclick=()=>lock("Sesi dikunci dan dihapus.");
+$("altRpc").onclick=()=>{$("rpc").value="https://node.sidrachain.com";lock("RPC diganti, hubungkan ulang.");};
+$("mode").onchange=()=>{lock();$("sandbox").hidden=$("mode").value!=="sandbox";};
+["rpc","R"].forEach(id=>$(id).onchange=()=>lock("Pengaturan berubah, hubungkan ulang."));
+addEventListener("beforeunload",()=>lock());
+addEventListener("pagehide",()=>lock());
+window.ethereum?.on?.("accountsChanged",()=>{if($("mode").value==="browser")lock("Akun dompet berubah, hubungkan ulang.");});
+window.ethereum?.on?.("chainChanged",()=>{if($("mode").value==="browser")lock("Jaringan dompet berubah, hubungkan ulang.");});
+</script>
+</body>
+</html>
