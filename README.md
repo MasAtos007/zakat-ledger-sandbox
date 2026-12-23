@@ -14,10 +14,10 @@ Tidak ada token ERC-20 dan tidak ada DEX. Uang rupiah tetap berada di rekening b
 |---|---|
 | `src/` | `MustahiqRegistry`, `ZakatLedgerVault`, `ZakatDisbursementLog`, `MultisigZakat` |
 | `script/` | Skrip deploy tiga kontrak (tidak men-deploy `MultisigZakat`) |
-| `test/` | Test unit dan invariant untuk tiga kontrak; `MultisigZakat` belum punya test |
+| `test/` | Test unit dan invariant untuk tiga kontrak (`MultisigZakat.t.sol` tersedia di root; pindahkan ke `test/` saat menjalankan `forge test`) |
 | `deployments/` | Alamat kontrak sandbox |
 | `docs/` | Halaman publik (`index.html`) dan dokumentasi |
-| `tools-internal/` | Panel admin, multisig, dan deploy. Jalankan lokal |
+| `tools-internal/` | Panel admin, multisig, deploy (`admin-zakat.html`, `multisig-zakat.html`, `deploy-zakat.html`), dan 4 artefak kompilasi JSON (`MustahiqRegistry.json`, `ZakatLedgerVault.json`, `ZakatDisbursementLog.json`, `MultisigZakat.json`). Jalankan lokal |
 
 ## Menjalankan
 
@@ -38,11 +38,25 @@ cd tools-internal && python -m http.server 8000 --bind 127.0.0.1
 
 ## Urutan Deploy Produksi (4 Langkah)
 
-1. **Siapkan dua kontrak `MultisigZakat` terpisah** (`ADMIN_MULTISIG` dan `DISTRIBUTOR_MULTISIG`, pemilik tidak tumpang tindih), lalu isi alamat publik keduanya beserta 3 alamat peran lain ke `.env` (`ALLOW_EOA_MULTISIG=false`, `RPC_URL` ke host `node` dari `sidrachain.com`, transaksi legacy `--legacy`).
+1. **Siapkan dua kontrak `MultisigZakat` terpisah** (`ADMIN_MULTISIG` dan `DISTRIBUTOR_MULTISIG`, pemilik tidak tumpang tindih), lalu isi alamat publik keduanya beserta 3 alamat peran lain ke `.env` (`ALLOW_EOA_MULTISIG=false`, `RPC_URL=https://sidrachain.com`, transaksi legacy `--legacy`).
 2. **Deploy 3 kontrak inti** (`MustahiqRegistry` → `ZakatLedgerVault` → `ZakatDisbursementLog`): pindahkan atau ganti nama `deployments/sidra-97453.json` lama bila ada, lalu jalankan `bash deploy-termux.sh --dry-run` diikuti `bash deploy-termux.sh --broadcast` (`BRIDGE_RECORDER_ROLE` sengaja masih kosong `address(0)`).
 3. **Kunci tautan dan verifikasi:** eksekusi `ZakatLedgerVault.setDisbursementLog(dlog)` dari `ADMIN_MULTISIG` (hanya bisa sekali), lalu jalankan `bash verify-deploy.sh` dan pastikan seluruh **7 pemeriksaan mencetak `LULUS`**.
 4. **Aktifkan bridge dan program pertama:** dari `ADMIN_MULTISIG`, panggil `MustahiqRegistry.grantRole(keccak256("BRIDGE_RECORDER_ROLE"), BRIDGE_RECORDER_ADDRESS)`, lanjutkan dengan `createProgram`, lalu uji 1 setoran.
 
+### Alternatif Deploy Lewat Browser (Tanpa Termux)
+
+Keempat file artefak hasil kompilasi (`ABI` + `bytecode`, Solidity `0.8.24`, `evm_version = "paris"`, optimizer `200` runs) sudah tersedia di dalam `tools-internal/` dan bisa langsung diimpor tanpa menjalankan `forge build`:
+
+- `MustahiqRegistry.json`
+- `ZakatLedgerVault.json`
+- `ZakatDisbursementLog.json`
+- `MultisigZakat.json`
+
+Urutan pemakaian lokal (jangan ditayangkan di GitHub Pages publik):
+
+1. Buka `tools-internal/multisig-zakat.html` (tab **Deploy**), impor `MultisigZakat.json`, lalu deploy dua kontrak `MultisigZakat` terpisah (`ADMIN_MULTISIG` dan `DISTRIBUTOR_MULTISIG`, pemilik tidak tumpang tindih).
+2. Buka `tools-internal/deploy-zakat.html`, impor `MustahiqRegistry.json`, `ZakatLedgerVault.json`, dan `ZakatDisbursementLog.json`, isi 5 alamat peran serta parameter batas, lalu jalankan deploy berurutan dengan transaksi legacy (`{ type: 0 }`) pada Sidra Chain (`chainId: 97453`, RPC `https://sidrachain.com`).
+3. Setelah ketiga kontrak aktif, unduh `sidra-97453.json`, eksekusi `ZakatLedgerVault.setDisbursementLog(dlog)` dari `ADMIN_MULTISIG`, klik **Cek Tautan Read-Only** sampai seluruh pemeriksaan cocok, baru aktifkan `BRIDGE_RECORDER_ROLE`.
 
 ## GitHub Pages
 
