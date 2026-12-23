@@ -17,7 +17,7 @@ set -a
 # shellcheck disable=SC1091
 source .env || die ".env gagal dimuat."
 set +a
-export RPC_URL="${RPC_URL:-https://sidrachain.com}"
+export RPC_URL="${RPC_URL:-https://node.sidrachain.com}"
 
 for name in BRIDGE_RECORDER_ADDRESS INITIAL_MAX_DISBURSEMENT_IDR INITIAL_DAILY_LIMIT_IDR; do
   [ -n "${!name:-}" ] || die "$name kosong di .env."
