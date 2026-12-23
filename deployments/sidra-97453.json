@@ -1,0 +1,8 @@
+{
+  "chainId": 97453,
+  "environment": "sandbox",
+  "deployBlock": 39152107,
+  "MustahiqRegistry": "0xf55Af5a4BF03c96b9a1Eb69e63F0f99cc3614acc",
+  "ZakatLedgerVault": "0xf93A89e8f03c24cc5aaF07E0B965EF274E719aFF",
+  "ZakatDisbursementLog": "0x31AC51494E83b05F0D5Ba76cAfbdc2f78cF56B27"
+}
