@@ -36,6 +36,14 @@ Alat internal:
 cd tools-internal && python -m http.server 8000 --bind 127.0.0.1
 ```
 
+## Urutan Deploy Produksi (4 Langkah)
+
+1. **Siapkan dua kontrak `MultisigZakat` terpisah** (`ADMIN_MULTISIG` dan `DISTRIBUTOR_MULTISIG`, pemilik tidak tumpang tindih), lalu isi alamat publik keduanya beserta 3 alamat peran lain ke `.env` (`ALLOW_EOA_MULTISIG=false`, `RPC_URL` ke host `node` dari `sidrachain.com`, transaksi legacy `--legacy`).
+2. **Deploy 3 kontrak inti** (`MustahiqRegistry` → `ZakatLedgerVault` → `ZakatDisbursementLog`): pindahkan atau ganti nama `deployments/sidra-97453.json` lama bila ada, lalu jalankan `bash deploy-termux.sh --dry-run` diikuti `bash deploy-termux.sh --broadcast` (`BRIDGE_RECORDER_ROLE` sengaja masih kosong `address(0)`).
+3. **Kunci tautan dan verifikasi:** eksekusi `ZakatLedgerVault.setDisbursementLog(dlog)` dari `ADMIN_MULTISIG` (hanya bisa sekali), lalu jalankan `bash verify-deploy.sh` dan pastikan seluruh **7 pemeriksaan mencetak `LULUS`**.
+4. **Aktifkan bridge dan program pertama:** dari `ADMIN_MULTISIG`, panggil `MustahiqRegistry.grantRole(keccak256("BRIDGE_RECORDER_ROLE"), BRIDGE_RECORDER_ADDRESS)`, lanjutkan dengan `createProgram`, lalu uji 1 setoran.
+
+
 ## GitHub Pages
 
 1. Push ke branch `main`.
