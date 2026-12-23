@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multisig Zakat</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{max-width:720px;margin:auto;padding:12px;font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+h1{font:700 1.3rem Georgia,serif}
+section,fieldset{border:1px solid #8886;border-top:3px double #2f8a69;border-radius:4px;padding:12px;margin:12px 0;min-width:0}
+label{display:block;margin-top:8px;font-weight:600}
+input,select,textarea{width:100%;padding:9px;font:inherit}
+textarea{height:100px;font-family:monospace}
+button{margin:8px 6px 0 0;padding:9px 12px;font:inherit}
+button.on{background:#0d5c43;color:#fff;border:1px solid #0d5c43}
+pre{white-space:pre-wrap}
+.danger{background:#a61b1b;color:#fff;padding:8px;border-radius:4px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Multisig Zakat (Sidra Chain 97453)</h1>
+<section>
+  <label for="mode">Mode penandatanganan</label>
+  <select id="mode"><option value="browser">Dompet Browser (produksi)</option><option value="sandbox">Uji Sandbox (kunci di memori RAM)</option></select>
+  <div id="sandbox" hidden><p class="danger">KHUSUS UJI COBA. Jangan masukkan kunci produksi.</p>
+    <label for="pk">Private key uji</label><input id="pk" type="password" autocomplete="new-password" spellcheck="false"></div>
+  <button id="connect">Hubungkan</button><button id="lock">Kunci &amp; Hapus Sesi</button>
+  <p id="who">Belum terhubung.</p>
+  <label for="ms">Alamat multisig aktif</label><input id="ms" autocomplete="off">
+  <button id="load">Muat multisig</button>
+  <p id="info"></p>
+</section>
+<nav id="tabs"></nav>
+<p id="status" role="status"><b>Siap.</b></p>
+
+<section data-tab="Deploy">
+  <label for="art">Artefak MultisigZakat.json (dari forge build)</label><input id="art" type="file" accept=".json">
+  <label for="abi">ABI</label><textarea id="abi"></textarea>
+  <label for="bin">Bytecode 0x...</label><textarea id="bin"></textarea>
+  <label for="owners">Pemilik, satu alamat per baris</label><textarea id="owners" placeholder="Contoh 3 dari 5: isi 5 alamat pengurus"></textarea>
+  <label for="th">Kuorum (threshold)</label><input id="th" inputmode="numeric" value="3">
+  <button id="deploy">Deploy Multisig</button>
+  <fieldset><legend>Serahkan admin Registry ke multisig</legend>
+    <p>Kirim langsung dari admin lama (EOA). Setelah masa tunggu, multisig harus mengusulkan "acceptDefaultAdminTransfer".</p>
+    <button id="handover">Mulai serah terima ke multisig aktif</button></fieldset>
+</section>
+
+<section data-tab="Usulkan">
+  <label for="tpl">Aksi</label><select id="tpl"></select>
+  <div id="fields"></div>
+  <button id="preview">Susun &amp; pratinjau</button><button id="submit">Ajukan usulan</button>
+  <pre id="out"></pre>
+</section>
+
+<section data-tab="Antrean">
+  <button id="refresh">Muat antrean</button>
+  <div id="queue"></div>
+</section>
+
+<section data-tab="Ganti Pemilik">
+  <p>Untuk satu kunci bocor, selama kunci bocor masih di bawah kuorum. Setelah dieksekusi, semua usulan lama hangus. Alamat multisig tidak berubah.</p>
+  <label for="old">Pemilik yang bocor</label><select id="old"></select>
+  <label for="new">Alamat pengganti (kunci baru)</label><input id="new" autocomplete="off">
+  <button id="replace">Ajukan replaceOwner</button>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const HOST="sidrachain"+".com";
+const RPC="https://"+["node",HOST].join("."),EXPLORER="https://"+["ledger",HOST].join(".");
+const CHAIN=97453n;
+const SOURCE_HASH="0x4035bed695e632cd571f1f62ac5f0d9b006d5353b16a6cdc0aaee5a4b7441088";
+const ADDR={Registry:"0xf55Af5a4BF03c96b9a1Eb69e63F0f99cc3614acc",Vault:"0xf93A89e8f03c24cc5aaF07E0B965EF274E719aFF",Log:"0x31AC51494E83b05F0D5Ba76cAfbdc2f78cF56B27"};
+const e=list=>list.split(" ").map(s=>"error "+s);
+const ABI={
+Registry:["function grantRole(bytes32 role,address account)","function revokeRole(bytes32 role,address account)","function beginDefaultAdminTransfer(address newAdmin)","function acceptDefaultAdminTransfer()","function cancelDefaultAdminTransfer()","function pause()","function unpause()","function hasRole(bytes32,address) view returns (bool)",
+  ...e("AccessControlUnauthorizedAccount(address,bytes32) AccessControlEnforcedDefaultAdminDelay(uint48) AccessControlEnforcedDefaultAdminRules() AccessControlInvalidDefaultAdmin(address) RoleConflict(address) EnforcedPause() ExpectedPause()")],
+Vault:["function createProgram(bytes32 programId)","function setDisbursementLog(address disbursementLog_)","function proposeMaxAmilBps(uint16 newBps)","function cancelMaxAmilBps()","function executeMaxAmilBps()","function pause()","function unpause()",...e("Unauthorized(address,bytes32) ProgramAlreadyExists(bytes32) InsufficientBalance(uint256,uint256) OnlyDisbursementLog() ZeroHash()")],
+Log:["function disburseToVendor(bytes32 programId,bytes32 vendorIdHash,uint256 amountIDR,bytes32 bankRefHash)","function proposeVendor(bytes32 programId,bytes32 vendorIdHash,uint8 category)","function cancelVendor(bytes32 programId,bytes32 vendorIdHash)","function executeVendor(bytes32 programId,bytes32 vendorIdHash)","function revokeVendor(bytes32 programId,bytes32 vendorIdHash)","function proposeMaxDisbursement(uint256 newLimitIDR)","function cancelMaxDisbursement()","function executeMaxDisbursement()","function proposeDailyLimit(uint256 newLimitIDR)","function cancelDailyLimit()","function executeDailyLimit()","function disburseToMustahiq(bytes32 programId,bytes32 beneficiaryIdHash,uint256 amountIDR,bytes32 bankRefHash)","function pause()","function unpause()",...e("NotEligible(bytes32) DuplicateBankRef(bytes32) LimitExceeded(uint256,uint256) DailyLimitExceeded(uint256,uint256,uint256) UnknownProgram(bytes32) ZeroAmount()")],
+Multisig:["constructor(address[] owners_,uint256 threshold_)","function replaceOwner(address oldOwner,address newOwner)","function addOwner(address newOwner,uint256 newThreshold)","function removeOwner(address ownerToRemove,uint256 newThreshold)","function changeThreshold(uint256 newThreshold)",
+  "function getOwners() view returns (address[])","function threshold() view returns (uint256)","function staleBefore() view returns (uint256)","function getTransactionCount() view returns (uint256)","function getTransaction(uint256) view returns (tuple(address to,uint256 value,bytes data,bool executed,uint256 confirmations))","function isConfirmed(uint256,address) view returns (bool)",
+  "function submitTransaction(address to,uint256 value,bytes data) returns (uint256)","function confirmTransaction(uint256 txId)","function revokeConfirmation(uint256 txId)","function executeTransaction(uint256 txId)","event TxSubmitted(uint256 indexed txId,address indexed owner,address indexed to,uint256 value,bytes data)"]};
+const iface={};for(const k in ABI)iface[k]=new ethers.Interface(ABI[k]);
+const ROLES={};["VERIFIER_ROLE","BRIDGE_RECORDER_ROLE","DISTRIBUTOR_ROLE","AUDITOR_ROLE"].forEach(n=>ROLES[ethers.id(n)]=n);
+const provider=new ethers.JsonRpcProvider(RPC);
+let signer=null,account="",session=0,busy=false,active=null,owners=[];
+
+function el(tag,props={},...kids){const x=Object.assign(document.createElement(tag),props);x.append(...kids);return x;}
+const say=(m,hash)=>$("status").replaceChildren(el("b",{textContent:m}),hash?el("a",{href:EXPLORER+"/tx/"+hash,target:"_blank",rel:"noopener noreferrer",textContent:" Lihat transaksi"}):"");
+function errText(x){
+  if(x.code==="ACTION_REJECTED")return "Dibatalkan di dompet.";
+  const data=x.data||x.info?.error?.data;
+  if(typeof data==="string"&&data.length>=10)for(const k in iface){const p=iface[k].parseError(data);if(p)return "Kontrak menolak: "+(p.name==="Error"?p.args[0]:p.name);}
+  return x.reason||x.shortMessage||x.message;
+}
+const run=f=>async(...a)=>{if(busy)return;busy=true;try{await f(...a);}catch(x){say("Gagal: "+errText(x));}finally{busy=false;}};
+const address=v=>{v=v.trim();if(!ethers.isAddress(v)||v.toLowerCase()===ethers.ZeroAddress)throw Error("Alamat tidak valid: "+v);return ethers.getAddress(v);};
+
+/* ---------- Signer ---------- */
+function lock(){session++;signer=null;account="";$("pk").value="";$("who").textContent="Belum terhubung.";$("queue").replaceChildren();}
+const walletChain=async()=>BigInt(await window.ethereum.request({method:"eth_chainId"}));
+async function connect(){
+  const key=$("pk").value.trim();lock();const mine=session;let s;
+  if($("mode").value==="browser"){
+    if(!window.ethereum)throw Error("Dompet tidak ditemukan.");
+    await window.ethereum.request({method:"eth_requestAccounts"});
+    if(await walletChain()!==CHAIN)await window.ethereum.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x17cad"}]});
+    s=await new ethers.BrowserProvider(window.ethereum).getSigner();
+  }else{
+    try{s=new ethers.Wallet(key,provider);}catch{throw Error("Format private key tidak valid.");}
+  }
+  const a=await s.getAddress();
+  if(mine!==session)return;
+  signer=s;account=a;$("who").textContent="Signer: "+a;
+  await assertChain();say("Terhubung.");
+}
+async function assertChain(){
+  if(!signer)throw Error("Hubungkan signer terlebih dahulu.");
+  const id=$("mode").value==="browser"?await walletChain():BigInt(await provider.send("eth_chainId",[]));
+  if(id!==CHAIN)throw Error("Jaringan aktif bukan 97453.");
+}
+/* Simulasi, konfirmasi, lalu kirim sebagai transaksi legacy. */
+async function send(to,abi,fn,args,text){
+  await assertChain();
+  const mine=session,c=new ethers.Contract(to,abi,signer);
+  await c[fn].staticCall(...args,{type:0});
+  if(!confirm(text+"\n\nTujuan: "+to+"\nSigner: "+account))return null;
+  if(mine!==session)throw Error("Sesi berubah.");
+  const tx=await c[fn](...args,{type:0});
+  say("Terkirim, menunggu blok.",tx.hash);
+  const rc=await tx.wait();
+  say("Berhasil di blok "+rc.blockNumber+".",tx.hash);
+  return rc;
+}
+
+/* ---------- Multisig aktif ---------- */
+const msRead=()=>{if(!active)throw Error("Muat alamat multisig dulu.");return new ethers.Contract(active,ABI.Multisig,provider);};
+async function load(){
+  active=null;owners=[];$("info").textContent="";$("queue").replaceChildren();$("old").replaceChildren();
+  const a=address($("ms").value);
+  if(await provider.getCode(a)==="0x")throw Error("Tidak ada kontrak di alamat itu.");
+  const c=new ethers.Contract(a,ABI.Multisig,provider);
+  const [list,th]=[await c.getOwners(),await c.threshold()];
+  active=a;owners=[...list];
+  const reg=new ethers.Contract(ADDR.Registry,ABI.Registry,provider),roles=[];
+  if(await reg.hasRole(ethers.ZeroHash,a))roles.push("DEFAULT_ADMIN_ROLE");
+  for(const [h,n] of Object.entries(ROLES))if(await reg.hasRole(h,a))roles.push(n);
+  $("info").textContent="Kuorum "+th+" dari "+owners.length+". Peran di Registry: "+(roles.join(", ")||"belum ada")+". Pemilik: "+owners.join(", ");
+  $("old").replaceChildren(...owners.map(o=>el("option",{value:o,textContent:o})));
+  say("Multisig dimuat.");
+}
+
+/* ---------- Dekode ---------- */
+const targetName=to=>Object.keys(ADDR).find(k=>ADDR[k].toLowerCase()===to.toLowerCase())||(active&&to.toLowerCase()===active.toLowerCase()?"Multisig":null);
+function describe(to,value,data){
+  const k=targetName(to);
+  let p=null;
+  try{p=k&&iface[k].parseTransaction({data});}catch{}
+  const head=(k||"TUJUAN TIDAK DIKENAL")+" "+to+(value?"\nPERHATIAN, value: "+ethers.formatEther(value)+" SDA":"");
+  if(!p)return head+"\nDATA TIDAK DAPAT DIDEKODE. Jangan setujui tanpa pemeriksaan:\n"+data;
+  const lines=p.fragment.inputs.map((x,i)=>{
+    let v=p.args[i];
+    if(x.name==="role")v=(ROLES[v]||(v===ethers.ZeroHash?"DEFAULT_ADMIN_ROLE":"peran tak dikenal"))+" "+v;
+    if(x.name==="amountIDR")v="Rp "+v.toLocaleString("id-ID");
+    return "  "+x.name+": "+v;
+  });
+  return head+"\n"+p.name+"\n"+lines.join("\n");
+}
+
+/* ---------- Usulan ---------- */
+const TPL=[["Registry","grantRole"],["Registry","revokeRole"],["Registry","beginDefaultAdminTransfer"],["Registry","acceptDefaultAdminTransfer"],["Registry","cancelDefaultAdminTransfer"],["Vault","createProgram"],["Vault","setDisbursementLog"],["Log","disburseToVendor"],["Log","disburseToMustahiq"],...["Vault","Log","Registry"].map(k=>[k,"pause"]),...["Registry","Log","Vault"].map(k=>[k,"unpause"]),["manual","calldata"]];
+$("tpl").append(...TPL.map(([k,f],i)=>el("option",{value:i,textContent:k+"."+f})));
+const inputsOf=()=>{const [k,f]=TPL[$("tpl").value];return k==="manual"?[]:iface[k].getFunction(f).inputs;};
+function renderFields(){
+  $("out").textContent="";
+  if(TPL[$("tpl").value][0]==="manual"){
+    $("fields").replaceChildren(el("label",{},"Tujuan",el("select",{id:"mTo"},...["Registry","Vault","Log","Multisig"].map(k=>el("option",{textContent:k})))),el("label",{},"Calldata (dari admin-zakat.html)",el("textarea",{id:"mData"})));
+    return;
+  }
+  $("fields").replaceChildren(...inputsOf().map(x=>el("label",{},x.name,x.name==="role"?el("select",{},...Object.entries(ROLES).map(([h,n])=>el("option",{value:h,textContent:n}))):el("input",{autocomplete:"off"}))));
+}
+function build(){
+  const [k,f]=TPL[$("tpl").value];
+  if(k==="manual"){
+    const to=$("mTo").value==="Multisig"?active:ADDR[$("mTo").value],data=$("mData").value.trim();
+    if(!to)throw Error("Muat multisig dulu.");
+    if(!/^0x([0-9a-fA-F]{2}){4,}$/.test(data))throw Error("Calldata tidak valid.");
+    if(!iface[targetName(to)].parseTransaction({data}))throw Error("Fungsi tidak dikenal untuk tujuan ini, ditolak.");
+    return {to,data};
+  }
+  const fields=$("fields").querySelectorAll("input,select");
+  const args=inputsOf().map((x,i)=>{
+    const v=fields[i].value.trim();
+    if(!v)throw Error("Isi "+x.name+".");
+    if(x.type==="address")return address(v);
+    if(x.type==="uint256"){if(!/^[1-9]\d*$/.test(v))throw Error("Nominal harus bilangan bulat tanpa titik.");return BigInt(v);}
+    if(/^0x[0-9a-fA-F]{64}$/.test(v))return v;
+    if(x.name==="beneficiaryIdHash")throw Error("beneficiaryIdHash wajib 0x + 64 heksadesimal (hasil HMAC). Jangan ketik NIK.");
+    return ethers.id(v);
+  });
+  return {to:ADDR[k],data:iface[k].encodeFunctionData(f,args)};
+}
+async function propose(to,data){
+  msRead();
+  const text=describe(to,0n,data);
+  const rc=await send(active,ABI.Multisig,"submitTransaction",[to,0n,data],"Ajukan usulan?\n"+text);
+  if(!rc)return;
+  const ev=rc.logs.map(l=>iface.Multisig.parseLog(l)).find(x=>x?.name==="TxSubmitted");
+  say("Usulan #"+ev.args.txId+" dibuat (persetujuan Anda sudah dihitung).",rc.hash);
+}
+
+/* ---------- Antrean ---------- */
+async function queue(){
+  const c=msRead(),a=active,[n,stale,th]=[Number(await c.getTransactionCount()),Number(await c.staleBefore()),await c.threshold()];
+  const items=[];
+  for(let id=n-1;id>=Math.max(0,n-30);id--){
+    const t=await c.getTransaction(id),mine=account?await c.isConfirmed(id,account):false;
+    const state=t.executed?"Dieksekusi":id<stale?"Hangus (pemilik/kuorum berubah)":"Persetujuan "+t.confirmations+" dari "+th+(mine?", termasuk Anda":"");
+    const box=el("fieldset",{},el("legend",{textContent:"#"+id+" "+state}),el("pre",{textContent:describe(t.to,t.value,t.data)}));
+    if(!t.executed&&id>=stale&&owners.includes(account)){
+      const button=(label,fn)=>el("button",{textContent:label,onclick:run(async()=>{
+        if(a!==active)throw Error("Multisig berubah, muat ulang.");
+        if(await send(a,ABI.Multisig,fn,[id],label+" usulan #"+id+"?\n"+describe(t.to,t.value,t.data))){
+          if(fn==="executeTransaction"&&t.to.toLowerCase()===a.toLowerCase())await load();
+          await queue();
+        }
+      })});
+      if(!mine)box.append(button("Setujui","confirmTransaction"));
+      if(mine)box.append(button("Batalkan Setuju","revokeConfirmation"));
+      if(t.confirmations>=th)box.append(button("Eksekusi","executeTransaction"));
+    }
+    items.push(box);
+  }
+  $("queue").replaceChildren(el("p",{textContent:n?"Menampilkan "+items.length+" dari "+n+" usulan."+(owners.includes(account)?"":" Hubungkan akun pemilik untuk menyetujui."):"Belum ada usulan."}),...items);
+}
+
+/* ---------- Deploy ---------- */
+async function importArtifact(){
+  const file=$("art").files[0];if(!file)return;
+  $("abi").value=$("bin").value="";
+  const j=JSON.parse(await file.text()),m=j.metadata||JSON.parse(j.rawMetadata||"null");
+  if(!m||Object.values(m.settings.compilationTarget)[0]!=="MultisigZakat")throw Error("Bukan artefak MultisigZakat.");
+  if(!m.compiler.version.startsWith("0.8.24+")||m.settings.evmVersion!=="paris")throw Error("Harus solc 0.8.24, evmVersion paris.");
+  const src=Object.values(m.sources)[0].keccak256;
+  if(src!==SOURCE_HASH&&!confirm("Sumber berbeda dari MultisigZakat.sol yang diberikan. Tetap pakai?"))return;
+  $("abi").value=JSON.stringify(j.abi);$("bin").value=j.bytecode.object;
+  say(src===SOURCE_HASH?"Artefak cocok dengan MultisigZakat.sol.":"Artefak BERBEDA dari sumber asli.");
+}
+async function deploy(){
+  await assertChain();
+  const list=$("owners").value.split(/\s+/).filter(Boolean).map(address),th=Number($("th").value);
+  if(list.length<2||new Set(list).size!==list.length)throw Error("Minimal 2 pemilik, tanpa duplikat.");
+  if(!Number.isInteger(th)||th<2||th>list.length)throw Error("Kuorum harus 2 sampai jumlah pemilik.");
+  const bin=$("bin").value.trim();
+  if(!/^0x([0-9a-fA-F]{2})+$/.test(bin))throw Error("Impor artefak atau isi bytecode yang valid.");
+  const factory=new ethers.ContractFactory(JSON.parse($("abi").value),bin,signer),mine=session;
+  if(!confirm("Deploy multisig "+th+" dari "+list.length+"?\n"+list.join("\n"))||mine!==session)return;
+  const c=await factory.deploy(list,th,{type:0}),hash=c.deploymentTransaction().hash;
+  say("Terkirim, menunggu blok. Jangan kirim ulang.",hash);
+  await c.waitForDeployment();
+  $("ms").value=await c.getAddress();
+  await load();
+  say("Multisig ter-deploy di "+active+". Catat alamat ini.",hash);
+}
+
+/* ---------- Pemasangan ---------- */
+const sections=[...document.querySelectorAll("[data-tab]")];
+function tab(name){sections.forEach(s=>s.hidden=s.dataset.tab!==name);[...$("tabs").children].forEach(b=>b.className=b.textContent===name?"on":"");}
+sections.forEach(s=>$("tabs").append(el("button",{textContent:s.dataset.tab,onclick:()=>tab(s.dataset.tab)})));
+tab("Deploy");renderFields();
+$("tpl").onchange=renderFields;
+$("connect").onclick=run(connect);
+$("lock").onclick=()=>{lock();say("Sesi dikunci dan dihapus.");};
+$("mode").onchange=()=>{lock();$("sandbox").hidden=$("mode").value!=="sandbox";};
+$("load").onclick=run(load);
+$("ms").oninput=()=>{active=null;owners=[];$("info").textContent="";$("queue").replaceChildren();$("old").replaceChildren();};
+$("art").onchange=run(importArtifact);
+$("deploy").onclick=run(deploy);
+$("handover").onclick=run(async()=>{
+  msRead();
+  await send(ADDR.Registry,ABI.Registry,"beginDefaultAdminTransfer",[active],"Mulai serah terima DEFAULT_ADMIN ke "+active+"?\nPastikan alamat multisig benar.");
+});
+$("preview").onclick=run(async()=>{const {to,data}=build();$("out").textContent=describe(to,0n,data)+"\n\ncalldata: "+data;});
+$("submit").onclick=run(async()=>{const {to,data}=build();await propose(to,data);});
+$("refresh").onclick=run(queue);
+$("replace").onclick=run(async()=>{
+  msRead();
+  const old=address($("old").value),next=address($("new").value);
+  if(owners.includes(next))throw Error("Alamat pengganti sudah menjadi pemilik.");
+  await propose(active,iface.Multisig.encodeFunctionData("replaceOwner",[old,next]));
+});
+addEventListener("beforeunload",lock);
+addEventListener("pagehide",lock);
+window.ethereum?.on?.("accountsChanged",()=>{if($("mode").value==="browser")lock();});
+window.ethereum?.on?.("chainChanged",()=>{if($("mode").value==="browser")lock();});
+</script>
+</body>
+</html>
