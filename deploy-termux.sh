@@ -58,7 +58,7 @@ set -a
 # shellcheck disable=SC1091
 source .env
 set +a
-export RPC_URL="${RPC_URL:-https://sidrachain.com}"
+export RPC_URL="${RPC_URL:-https://node.sidrachain.com}"
 
 # --- Validasi variabel ---
 info "Validasi .env"
