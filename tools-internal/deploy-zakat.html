@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deploy zakat-ledger ke Sidra Chain</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{max-width:720px;margin:auto;padding:12px;font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+h2{font:700 1.1rem Georgia,serif;margin:0}
+section,fieldset{border:1px solid #8886;border-top:3px double #2f8a69;border-radius:4px;padding:12px;margin:12px 0;min-width:0}
+label{display:block;margin-top:8px;font-weight:600}
+input,select,textarea{width:100%;padding:9px;font:inherit}
+input[type=checkbox]{width:auto;margin-right:6px}
+textarea{height:80px;font-family:monospace}
+button{margin:8px 6px 0 0;padding:9px 14px;font:inherit}
+.danger{background:#a61b1b;color:#fff;padding:8px;border-radius:4px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Deploy zakat-ledger (Sidra Chain 97453)</h1>
+
+<section>
+<h2>1. Impor artefak hasil kompilasi</h2>
+<p>File ini <b>tidak berisi bytecode</b>. Di Termux, jalankan <code>forge build</code> pada proyek Anda, lalu pilih ketiga file ini sekaligus:</p>
+<p><code>out/MustahiqRegistry.sol/MustahiqRegistry.json<br>out/ZakatLedgerVault.sol/ZakatLedgerVault.json<br>out/ZakatDisbursementLog.sol/ZakatDisbursementLog.json</code></p>
+<input id="files" type="file" multiple accept=".json,application/json" aria-label="File artefak">
+<p id="artInfo">Belum ada artefak.</p>
+</section>
+
+<section>
+<h2>2. Signer</h2>
+<label for="rpc">RPC</label><input id="rpc">
+<label for="mode">Mode</label>
+<select id="mode"><option value="browser">Dompet Browser (produksi)</option><option value="sandbox">Uji Sandbox (kunci di memori RAM)</option></select>
+<div id="sandbox" hidden>
+<p class="danger">Mode ini HANYA untuk uji coba sandbox. Jangan masukkan kunci produksi.</p>
+<label for="pk">Private key uji</label><input id="pk" type="password" autocomplete="new-password" spellcheck="false">
+</div>
+<button id="connect">Hubungkan</button><button id="lock">Kunci &amp; Hapus Sesi</button>
+<p id="who">Belum terhubung.</p>
+</section>
+
+<section>
+<h2>3. Parameter</h2>
+<fieldset id="params"><div id="fields"></div>
+<label><input id="eoa" type="checkbox">Uji saja: izinkan admin dan distributor berupa EOA (bukan kontrak multisig)</label></fieldset>
+<p id="valid"></p>
+</section>
+
+<section>
+<h2>4. Deploy berurutan</h2>
+<p>Jika halaman sempat tertutup di tengah jalan, tempel alamat kontrak yang sudah terbentuk. Jangan deploy ulang.</p>
+<div id="steps"></div>
+</section>
+
+<section>
+<h2>5. Pasca-deploy</h2>
+<button id="download">Unduh sidra-97453.json</button><button id="check">Cek Tautan Read-Only</button>
+<p>Kirim dari <b>ADMIN_MULTISIG</b>, berurutan. Transaksi 2 hanya setelah semua cek lulus.</p>
+<div id="calls"></div>
+<button id="setLog" hidden>Kirim transaksi 1 (signer = admin)</button>
+<div id="checks"></div>
+</section>
+
+<p id="status" role="status"><b>Siap.</b></p>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const HOST="sidrachain"+".com";
+const RPC="https://"+["node",HOST].join(".");
+const EXPLORER="https://"+["ledger",HOST].join(".");
+const CHAIN=97453n;
+/* keccak256 file src/ pada arsip yang dilampirkan */
+const SOURCES={"src/MustahiqRegistry.sol":"0x7c453de2850e176dc3d789dca2d0bfa93b9bda6589b4e9746c3d64e4dd3ccefb","src/ZakatDisbursementLog.sol":"0xe3f67d67ca9791c340766e58d03e91f289da1d64f2c703b22be4c2d1fee2bc0e","src/ZakatLedgerVault.sol":"0x517fd11cfa65c5af2e877fb6c7498eafa6bc88993b434965396b078389a05537","src/base/ZakatModule.sol":"0xa380a63ce3a91bb67f7a52c243448aed3cfc76019bbb8df0cfd929ffe8c04d4c","src/base/ZakatRoles.sol":"0x14fffe9225e4a796f097245c135e9277109d21270bf30b9bf2f8c53e041ccea4","src/interfaces/IMustahiqRegistry.sol":"0x4e93c7c451f3319a6786a4019106fcb58f2c53e964e5641ea5a4d66537305fec","src/interfaces/IZakatLedgerVault.sol":"0xf6b1759f2705f843847605bd858716b6b8e1fee61197e15886eca6a278245e6c"};
+const NAMES=["MustahiqRegistry","ZakatLedgerVault","ZakatDisbursementLog"];
+const CTOR=["uint48,address,address,address,address,address","address,uint256,uint16","address,address,uint256,uint256,uint256"];
+const FIELDS=[["admin","ADMIN_MULTISIG",""],["verifier","VERIFIER_ADDRESS",""],["bridge","BRIDGE_RECORDER_ADDRESS",""],["distributor","DISTRIBUTOR_MULTISIG",""],["auditor","AUDITOR_ADDRESS",""],["delay","TIMELOCK_DELAY (detik)","604800"],["bps","INITIAL_MAX_AMIL_BPS","1250"],["limit","INITIAL_MAX_DISBURSEMENT_IDR","50000000"],["daily","INITIAL_DAILY_LIMIT_IDR","200000000"]];
+const art={};
+let signer=null,session=0,busy=false,deployedAt=null;
+
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e;}
+const link=(kind,v)=>el("a",{href:EXPLORER+"/"+kind+"/"+v,target:"_blank",rel:"noopener noreferrer",textContent:v});
+const say=m=>$("status").replaceChildren(el("b",{textContent:m}));
+const errText=e=>e.code==="ACTION_REJECTED"?"Dibatalkan di dompet.":e.revert?"Kontrak menolak: "+e.revert.name:e.shortMessage||e.message;
+const run=f=>async()=>{
+  if(busy)return;busy=true;
+  try{await f();}catch(e){say("Gagal: "+errText(e));}finally{busy=false;}
+};
+const addr=i=>{const v=$("addr"+i).value.trim();return ethers.isAddress(v)&&v!==ethers.ZeroAddress?ethers.getAddress(v):null;};
+
+/* ---------- Parameter ---------- */
+FIELDS.forEach(([id,label,def])=>$("fields").append(el("label",{},label,el("input",{id,value:def,autocomplete:"off",spellcheck:false}))));
+function config(){
+  const c={},seen=new Set();
+  for(const [id,label] of FIELDS.slice(0,5)){
+    const v=$(id).value.trim();
+    if(!ethers.isAddress(v)||v.toLowerCase()===ethers.ZeroAddress)throw Error(label+" belum berupa alamat yang valid.");
+    c[id]=ethers.getAddress(v);
+    if(seen.has(c[id]))throw Error(label+" sama dengan peran lain. Satu alamat satu peran.");
+    seen.add(c[id]);
+  }
+  for(const [id,label] of FIELDS.slice(5)){
+    const v=$(id).value.trim();
+    if(!/^\d{1,18}$/.test(v))throw Error(label+" harus bilangan bulat.");
+    c[id]=BigInt(v);
+  }
+  if(c.bps>1250n)throw Error("Porsi amil maksimal 1250 bps.");
+  if(c.delay<172800n||c.delay>2592000n)throw Error("Timelock harus 2 sampai 30 hari.");
+  if(c.limit===0n||c.daily<c.limit)throw Error("Batas harian harus >= batas per transaksi, dan batas > 0.");
+  return c;
+}
+/* Sama persis dengan urutan "new ..." di DeployZakatLedger.s.sol; bridge sengaja address(0). */
+function ctorArgs(i,c){
+  if(i===0)return [c.delay,c.admin,c.verifier,ethers.ZeroAddress,c.distributor,c.auditor];
+  if(!addr(0))throw Error("Alamat MustahiqRegistry belum ada.");
+  if(i===1)return [addr(0),c.delay,c.bps];
+  if(!addr(1))throw Error("Alamat ZakatLedgerVault belum ada.");
+  return [addr(0),addr(1),c.delay,c.limit,c.daily];
+}
+
+/* ---------- Artefak ---------- */
+async function importArtifacts(){
+  for(const k in art)delete art[k];
+  refresh();
+  for(const file of $("files").files){
+    const j=JSON.parse(await file.text());
+    const meta=j.metadata||(j.rawMetadata&&JSON.parse(j.rawMetadata));
+    if(!meta)throw Error(file.name+": tidak ada metadata. Pakai file asli dari folder out/.");
+    const name=Object.values(meta.settings.compilationTarget)[0],i=NAMES.indexOf(name);
+    if(i<0)throw Error(file.name+": bukan salah satu dari tiga kontrak.");
+    const s=meta.settings,bin=j.bytecode?.object;
+    if(!meta.compiler.version.startsWith("0.8.24+"))throw Error(name+": compiler "+meta.compiler.version+", harus 0.8.24.");
+    if(s.evmVersion!=="paris"||!s.optimizer.enabled||s.optimizer.runs!==200||s.viaIR)throw Error(name+": pengaturan harus paris, optimizer 200 runs, tanpa viaIR (sesuai foundry.toml).");
+    if(!/^0x([0-9a-fA-F]{2})+$/.test(bin||""))throw Error(name+": bytecode kosong atau belum di-link.");
+    const ctor=(j.abi.find(x=>x.type==="constructor")?.inputs||[]).map(x=>x.type).join(",");
+    if(ctor!==CTOR[i])throw Error(name+": constructor berbeda dari kode yang dilampirkan.");
+    const changed=Object.entries(meta.sources).filter(([p,v])=>p.startsWith("src/")&&SOURCES[p]!==v.keccak256).map(([p])=>p);
+    if(!meta.sources["src/"+name+".sol"])throw Error(name+": sumber bukan dari src/.");
+    art[i]={abi:j.abi,bin,changed};
+  }
+  const changed=[...new Set(Object.values(art).flatMap(a=>a.changed))];
+  $("artInfo").textContent="Terimpor: "+(Object.keys(art).map(i=>NAMES[i]).join(", ")||"tidak ada")+". "+(changed.length?"PERINGATAN, berbeda dari arsip lampiran: "+changed.join(", "):"Sidik jari src/ cocok dengan arsip lampiran.");
+  refresh();
+}
+
+/* ---------- Signer ---------- */
+function lock(){session++;signer=null;$("pk").value="";$("who").textContent="Belum terhubung.";$("setLog").hidden=true;refresh();}
+const walletChain=async()=>BigInt(await window.ethereum.request({method:"eth_chainId"}));
+async function connect(){
+  const key=$("pk").value.trim();
+  lock();
+  const mine=session;
+  let s;
+  if($("mode").value==="browser"){
+    if(!window.ethereum)throw Error("Dompet tidak ditemukan. Buka lewat browser aplikasi dompet.");
+    await window.ethereum.request({method:"eth_requestAccounts"});
+    if(await walletChain()!==CHAIN)await window.ethereum.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x17cad"}]});
+    if(await walletChain()!==CHAIN)throw Error("Pindahkan dompet ke chain 97453.");
+    s=await new ethers.BrowserProvider(window.ethereum).getSigner();
+  }else{
+    let w;
+    try{w=new ethers.Wallet(key);}catch{throw Error("Format private key tidak valid.");}
+    s=w.connect(new ethers.JsonRpcProvider($("rpc").value.trim()));
+  }
+  const address=await s.getAddress();
+  if(mine!==session)return;
+  signer=s;
+  await assertChain();
+  $("who").textContent="Signer: "+address+" | "+ethers.formatEther(await s.provider.getBalance(address))+" SDA";
+  say("Terhubung.");refresh();
+}
+async function assertChain(){
+  if(!signer)throw Error("Hubungkan signer terlebih dahulu.");
+  const id=$("mode").value==="browser"?await walletChain():BigInt(await signer.provider.send("eth_chainId",[]));
+  if(id!==CHAIN)throw Error("Jaringan aktif bukan 97453.");
+}
+
+/* ---------- Langkah deploy ---------- */
+const steps=NAMES.map((name,i)=>{
+  const input=el("input",{id:"addr"+i,placeholder:"terisi otomatis setelah deploy",autocomplete:"off"});
+  const est=el("button",{textContent:"Estimasi Gas"}),go=el("button",{textContent:"Deploy"}),out=el("div");
+  $("steps").append(el("fieldset",{},el("legend",{textContent:"Langkah "+(i+1)+": "+name}),input,est,go,out));
+  const st={est,go,out,input,estimated:false,pending:false};
+  input.oninput=()=>{steps.forEach(x=>x.estimated=false);refresh();};
+  est.onclick=run(async()=>{
+    const {factory,args}=await prepare(i),tx=await factory.getDeployTransaction(...args);
+    const gas=await signer.provider.estimateGas({...tx,from:await signer.getAddress(),type:0});
+    st.estimated=true;out.textContent="Estimasi gas: "+gas;refresh();
+  });
+  go.onclick=run(()=>deploy(i));
+  return st;
+});
+async function prepare(i){
+  const c=config();
+  await assertChain();
+  if(!art[i])throw Error("Artefak "+NAMES[i]+" belum diimpor.");
+  if(!$("eoa").checked)for(const [a,l] of [[c.admin,"ADMIN_MULTISIG"],[c.distributor,"DISTRIBUTOR_MULTISIG"]])
+    if(await signer.provider.getCode(a)==="0x")throw Error(l+" bukan kontrak multisig.");
+  for(let k=0;k<i;k++)if(!addr(k)||await signer.provider.getCode(addr(k))==="0x")throw Error("Tidak ada kontrak "+NAMES[k]+" di alamat tersebut.");
+  return {c,args:ctorArgs(i,c),factory:new ethers.ContractFactory(art[i].abi,art[i].bin,signer)};
+}
+async function deploy(i){
+  const st=steps[i],mine=session,{factory,args}=await prepare(i);
+  const warn=art[i].changed.length?"\n\nPERINGATAN: sumber berbeda dari arsip lampiran!":"";
+  if(!confirm("Deploy "+NAMES[i]+"?\nArgumen:\n"+args.join("\n")+warn))return;
+  if(mine!==session)throw Error("Sesi berubah, dibatalkan.");
+  say("Menunggu tanda tangan...");
+  const contract=await factory.deploy(...args,{type:0});
+  const hash=contract.deploymentTransaction().hash;
+  st.pending=true;refresh();
+  st.out.replaceChildren("Terkirim: ",link("tx",hash),el("p",{textContent:"Menunggu blok. Jangan kirim ulang."}));
+  const receipt=await contract.deploymentTransaction().wait();
+  const address=await contract.getAddress();
+  st.input.value=address;st.pending=false;deployedAt=new Date().toISOString();
+  st.out.replaceChildren("Berhasil di blok "+receipt.blockNumber+". Alamat: ",link("address",address),el("br"),"Transaksi: ",link("tx",hash));
+  say(NAMES[i]+" berhasil di-deploy.");refresh();
+}
+
+/* ---------- Pasca-deploy ---------- */
+const ROLE=()=>ethers.id("BRIDGE_RECORDER_ROLE");
+const logData=()=>new ethers.Interface(["function setDisbursementLog(address)"]).encodeFunctionData("setDisbursementLog",[addr(2)]);
+function calls(){
+  $("calls").replaceChildren();
+  if(![0,1,2].every(addr))return;
+  let bridge;
+  try{bridge=config().bridge;}catch{return;}
+  const grant=new ethers.Interface(["function grantRole(bytes32,address)"]).encodeFunctionData("grantRole",[ROLE(),bridge]);
+  [["1. Vault.setDisbursementLog (sekali saja)",addr(1),logData()],["2. Registry.grantRole BRIDGE_RECORDER (setelah cek lulus)",addr(0),grant]].forEach(([title,to,data])=>{
+    const area=el("textarea",{readOnly:true,value:data});
+    const copy=(label,text)=>el("button",{textContent:label,onclick:()=>navigator.clipboard.writeText(text).then(()=>say(label+" berhasil."),()=>prompt(label,text))});
+    $("calls").append(el("fieldset",{},el("legend",{textContent:title}),"to: "+to+" | value: 0",area,copy("Salin to",to),copy("Salin data",data)));
+  });
+}
+async function check(){
+  const c=config();
+  if(![0,1,2].every(addr))throw Error("Lengkapi ketiga alamat.");
+  const p=new ethers.JsonRpcProvider($("rpc").value.trim());
+  try{
+    if(BigInt(await p.send("eth_chainId",[]))!==CHAIN)throw Error("RPC bukan chain 97453.");
+    const read=(to,fn,type,args=[],params="")=>new ethers.Contract(to,["function "+fn+"("+params+") view returns ("+type+")"],p)[fn](...args);
+    const [R,V,D]=[0,1,2].map(addr),has=(role,a)=>read(R,"hasRole","bool",[role,a],"bytes32,address");
+    const tests=[
+      ["vault.disbursementLog = DisbursementLog",await read(V,"disbursementLog","address"),D],
+      ["log.vault = Vault",await read(D,"vault","address"),V],
+      ["vault.accessRegistry = Registry",await read(V,"accessRegistry","address"),R],
+      ["log.accessRegistry = Registry",await read(D,"accessRegistry","address"),R],
+      ["batas per transaksi",await read(D,"maxDisbursementIDR","uint256"),c.limit],
+      ["batas harian",await read(D,"dailyLimitIDR","uint256"),c.daily],
+      ["porsi amil (bps)",await read(V,"maxAmilBps","uint16"),c.bps],
+      ["admin memegang DEFAULT_ADMIN_ROLE",await has(ethers.ZeroHash,c.admin),true],
+      ["peran verifikator",await has(ethers.id("VERIFIER_ROLE"),c.verifier),true],
+      ["peran distributor",await has(ethers.id("DISTRIBUTOR_ROLE"),c.distributor),true],
+      ["peran auditor",await has(ethers.id("AUDITOR_ROLE"),c.auditor),true],
+      ["BRIDGE_RECORDER_ROLE belum aktif (false)",await has(ROLE(),c.bridge),false]];
+    const fails=tests.filter(([,got,want])=>String(got)!==String(want)).length;
+    $("checks").replaceChildren(...tests.map(([label,got,want])=>el("div",{textContent:(String(got)===String(want)?"LULUS  ":"GAGAL  ")+label+(String(got)===String(want)?"":" | di chain: "+got)})));
+    say(fails?fails+" pemeriksaan GAGAL. Jangan buka peran bridge.":"Semua pemeriksaan lulus. Transaksi 2 boleh diajukan.");
+    if(signer&&await signer.getAddress()===c.admin)$("setLog").hidden=String(tests[0][1])!==ethers.ZeroAddress;
+  }finally{p.destroy();}
+}
+
+function refresh(){
+  let ok=true;
+  try{config();$("valid").textContent="Parameter valid.";}catch(e){ok=false;$("valid").textContent=e.message;}
+  $("params").disabled=!!deployedAt||steps.some(s=>s.pending);
+  steps.forEach((s,i)=>{
+    const ready=ok&&!!signer&&!!art[i]&&!s.input.value&&!s.pending&&[...Array(i).keys()].every(addr);
+    s.est.disabled=!ready;s.go.disabled=!ready||!s.estimated;s.input.disabled=s.pending;
+  });
+  calls();
+}
+
+$("rpc").value=RPC;
+$("files").onchange=run(importArtifacts);
+$("connect").onclick=run(connect);
+$("lock").onclick=()=>{lock();say("Sesi dikunci. Alamat kontrak publik tetap ditampilkan.");};
+$("mode").onchange=()=>{$("sandbox").hidden=$("mode").value!=="sandbox";lock();};
+$("rpc").onchange=lock;
+$("fields").oninput=$("eoa").onchange=()=>{steps.forEach(s=>s.estimated=false);refresh();};
+$("download").onclick=run(async()=>{
+  if(![0,1,2].every(addr))throw Error("Lengkapi ketiga alamat.");
+  const data={chainId:Number(CHAIN),deployedAt:deployedAt||new Date().toISOString(),MustahiqRegistry:addr(0),ZakatLedgerVault:addr(1),ZakatDisbursementLog:addr(2)};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+  el("a",{href:url,download:"sidra-97453.json"}).click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+$("check").onclick=run(check);
+$("setLog").onclick=run(async()=>{
+  await assertChain();
+  if(await signer.getAddress()!==config().admin)throw Error("Signer bukan admin.");
+  if(!confirm("setDisbursementLog("+addr(2)+")? Tidak bisa diulang."))return;
+  const tx=await signer.sendTransaction({to:addr(1),data:logData(),type:0});
+  say("Terkirim: "+tx.hash);await tx.wait();
+  $("setLog").hidden=true;say("Tautan terpasang. Tekan Cek Tautan.");
+});
+addEventListener("beforeunload",e=>{if(steps.some(s=>s.pending||s.input.value))e.preventDefault();lock();});
+addEventListener("pagehide",lock);
+window.ethereum?.on?.("accountsChanged",()=>{if($("mode").value==="browser")lock();});
+window.ethereum?.on?.("chainChanged",()=>{if($("mode").value==="browser")lock();});
+refresh();
+</script>
+</body>
+</html>
